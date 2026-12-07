@@ -16,6 +16,7 @@ PROFILE=diag ./build.sh
 | `VICTORY_SHADER_OPT=63` or `191` | `63`: default shader optimization passes. `191`: adds the experimental pass |
 | `VICTORY_NATIVE_GRAPHICS=1` | Native pipeline variants |
 | `VICTORY_FIDELITYFX_FRAMEGEN_DEBUG=7` | Frame-generation overlay bits, summed: 1 tear lines, 2 reset indicators, 4 debug view, 16 pacing lines (proxy only) |
+| `LARP_FRAMETIMES=<file>` | Appends microseconds between rendered presents, flushing once per second; useful for exact frame-time percentiles from an interrupted or timed run |
 
 ### Performance analysis
 
@@ -26,6 +27,14 @@ tools/session-fps.sh [log] [min-draws]
 Replace or omit the bracketed arguments. The tool summarizes in-world
 `stats: frame` samples: average, median, min, max, preparation time and copy
 time.
+
+For raw present intervals (microseconds), pass `LARP_FRAMETIMES` when
+launching. The file is flushed once per second, so it remains useful if a run
+is interrupted:
+
+```sh
+LARP_FRAMETIMES=local/frame-times.txt ./run.sh play VICTORY_BENCH=rt
+```
 
 - Compare runs with fixed paging settings, at the same save, output size and
   refresh rate.

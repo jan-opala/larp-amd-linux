@@ -69,6 +69,7 @@ pub mod descriptor;
 pub mod device;
 mod draw;
 mod perf_flags;
+mod frametimes;
 pub mod dxgi;
 pub mod fence;
 pub mod frame;

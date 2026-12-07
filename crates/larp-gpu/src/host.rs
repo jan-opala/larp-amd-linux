@@ -12288,7 +12288,9 @@ impl Meter {
     fn frame(&mut self, hwnd: HWND) {
         let now = std::time::Instant::now();
         if let Some(before) = self.presented.replace(now) {
-            self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+            let micros = (now - before).as_micros();
+            self.intervals.push(micros.min(u128::from(u32::MAX)) as u32);
+            crate::frametimes::note(micros as u64);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "larp_gpu::frame", token = crate::frame::current(), "present: counted");
