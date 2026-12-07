@@ -15,7 +15,7 @@ with AMD GPUs. Different AMD cards and drivers may need additional fixes.
 
 - LARP-AMD 4.5.1's renderer, game hooks, streaming and memory code, pipeline
   cache, and shader translator.
-- LARP's 85 hand-written or rewritten HLSL shader replacements. The source
+- LARP's 86 hand-written or rewritten HLSL shader replacements. The source
   shaders and their binding metadata are compiled during the normal build.
 - Linux/xmem integration: patched RADV and vkd3d-proton setup, Wine/Proton
   launch scripts, the existing save/data directory, and xmem benchmark support.

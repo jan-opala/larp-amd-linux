@@ -18,6 +18,7 @@ The upstream AMD release refs and tags were fetched and reviewed alongside origi
 - AMD shader correctness from `1759379086d27a7fd1aa15919cb7beb994adac12` and `c17045ac3c877657240f628177018639455015fc`: prevent merging uniform and non-uniform heap indices while retaining same-kind reuse. Regression tests cover both cases.
 - AMD multi-CCD behavior from `46f8f104`: symmetric equal-cache CCDs stay unbound by default; `LARP_CORES=ccd` opts into one sufficiently large CCD. Existing heterogeneous-cache placement remains intact.
 - The RT-instance-table sorted cursor optimization (`d30dae38`) was applied from original LARP.
+- RADV facial-animation correction from AMD-specific upstream commit `44b6a8dd4f5fefa45e09b46b59cd9b20d0b4fa31`: the `CS_FormulaOperation` replacement keeps the animation graph's first 4096 workspace words in group shared memory, avoiding stale typed-UAV reads between rounds. Its heap layout is compiled for both the normal 1M-slot and optional 2M-slot heaps; the matching replacement variant is selected at runtime.
 
 ## Linux and Victory-xmem adaptations
 
@@ -31,6 +32,7 @@ The existing Linux runner, Wine/Proton path, RADV/Vulkan dependencies, Victory-x
 - Agility SDK PE parsing (`f30f2214`): applies to Windows SDK selection and has no corresponding Linux/Wine runtime path here.
 - Broader audio/DSP/XMA scratch-buffer reuse (`99dfaf28`): the local audio implementation is substantially different; safely porting it requires audio-output and workload validation beyond the available unit tests.
 - Experimental AMD frame-generation pacing/instrumentation changes were reviewed but not substituted for the local FSR/MLFG paths, which have different scheduling and presentation ownership.
+- The rest of `44b6a8dd`'s lighting/water replacements and masked FP16 wave-sum lowering were not part of this Jason-face follow-up: the user-reported regression maps directly to `0aa7934094794dbf`, while the additional replacements alter separate rendering paths and require broader image validation. The facial shader's portable and wide descriptor layouts were retained.
 - Upstream improvements already present in the AMD baseline, including the descriptor spin limit and FSR frame-generation version selection, were not duplicated.
 
 These exclusions are architectural compatibility decisions, not claims that the upstream changes lack merit. They remain candidates for separate subsystem work with targeted Linux runtime validation.
@@ -43,6 +45,7 @@ These exclusions are architectural compatibility decisions, not claims that the 
 - GPU library tests under Wine/RADV on AMD Radeon RX 7800 XT: 19 passed, 0 failed, 2 ignored. AMD Radeon(TM) Graphics was also enumerated by Vulkan.
 - Shader library tests: 2 passed, 0 failed.
 - Ignored tests require attached PlayStation hardware or a private populated shader cache/timing setup.
+- Jason facial-animation follow-up: the full `./build.sh` release build passed in the documented Nix shell; the GPU library tests passed again (19 passed, 0 failed, 2 ignored), and DXC successfully compiled the new shader for both 1M and 2M descriptor heaps. Runtime image validation remains for the user; no benchmark was run for this visual fix.
 
 ## Runtime benchmarks and remaining validation
 

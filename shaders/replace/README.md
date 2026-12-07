@@ -15,6 +15,14 @@ names another. The mechanism, the folder's lookup and what it checks: `crates/la
 
 ## The one rule: you replace the code, not the interface
 
+`0aa7934094794dbf.compute.hlsl` replaces the facial-animation formula
+operation. On RADV, typed UAV reads can return stale workspace values between
+animation rounds; the shader keeps the first 4096 workspace words in group
+shared memory. The build compiles this replacement for both the 1M-slot heap
+and the optional 2M-slot heap (`heap-2097152`), and the loader picks the
+matching container. Its implementation is adapted from original LARP AMD
+commit `44b6a8dd4f5fefa45e09b46b59cd9b20d0b4fa31`.
+
 The translation of the program still runs, and the host builds its root signature, fills its user data and
 binds its views from **the translation's** binding interface. A replacement may bind any part of that
 interface and nothing else. So:
