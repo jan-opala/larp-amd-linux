@@ -174,6 +174,7 @@ mentioned in its header. Diagnostics settings are listed under
 | `VICTORY_METER_OCCLUDED=1` | The frame meter also counts frames the swap chain did not show because the window is covered, for timing runs behind other windows. Off by default |
 | `VICTORY_BENCH_ROUTE` | `downtown`, or the experimental `drive`: a route for benchmark runs; see [Benchmark routes](../README.md#benchmark-routes). Off without it |
 | `LARP_DSTORAGE_WORKERS` | Overrides the DirectStorage read/decompression worker count (1–64). Without an override, the pool is capped according to installed RAM to reduce contention with shader compilation and staging |
+| `LARP_WORKER_STACK_MB` | Pipeline compiler worker stack size in MiB (0–1024). Defaults to 64 MiB under Wine because vkd3d-proton can recurse past the default stack while translating some shaders; unset elsewhere. `0` restores Rust's default |
 | `LARP_CORES` | `fast`, `ccd`, `title`, `free` | Thread placement. `fast` (default) pins title and frame work to the host's better cores; `ccd` selects one sufficiently large CCD on symmetric multi-CCD CPUs; `title` maps console affinity masks to host cores; `free` leaves placement to the OS |
 | `LSFGVK_PROFILE=<profile>` | [lsfg-vk](https://lsfg-vk.dev) 2.x frame generation with that profile from its `conf.toml`. Off by default |
 | `LSFG_PROCESS=<entry>` | The equivalent for lsfg-vk 1.0 |

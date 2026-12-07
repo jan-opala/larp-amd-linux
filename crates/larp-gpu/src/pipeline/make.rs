@@ -1330,35 +1330,53 @@ fn worker_count() -> usize {
     workers
 }
 
+/// Pipeline compiler stack size. vkd3d-proton can recurse past Rust's
+/// default stack while translating some DXIL shaders under Wine.
+fn worker_stack() -> Option<usize> {
+    let mb = std::env::var("LARP_WORKER_STACK_MB").ok();
+    worker_stack_for(mb.as_deref(), crate::host::on_wine())
+}
+
+fn worker_stack_for(value: Option<&str>, wine: bool) -> Option<usize> {
+    match value.and_then(|v| v.trim().parse::<usize>().ok()) {
+        Some(0) => None,
+        Some(mb) => Some(mb.min(1024) << 20),
+        None => wine.then_some(64 << 20),
+    }
+}
+
 /// Starts the workers ([`worker_count`]) on first use.
 fn workers() -> bool {
     static RUNNING: OnceLock<bool> = OnceLock::new();
     *RUNNING.get_or_init(|| {
         let mut running = false;
         let workers = worker_count();
+        let stack = worker_stack();
         for i in 0..workers {
-            let spawned = std::thread::Builder::new()
-                .name(format!("larp-pipelines-{i}"))
-                .spawn(|| {
-                    // Below the title's own threads (loading, recording).
-                    // SAFETY: a plain call on our own thread.
-                    unsafe {
-                        use windows::Win32::System::Threading::*;
-                        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-                    }
-                    loop {
-                        let asked = Instant::now();
-                        let p = next();
-                        let began = Instant::now();
-                        BUSY.fetch_add(1, Ordering::Relaxed);
-                        p.make();
-                        BUSY.fetch_sub(1, Ordering::Relaxed);
-                        let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
-                        WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
-                        WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
-                        finished();
-                    }
-                });
+            let mut builder = std::thread::Builder::new().name(format!("larp-pipelines-{i}"));
+            if let Some(stack) = stack {
+                builder = builder.stack_size(stack);
+            }
+            let spawned = builder.spawn(|| {
+                // Below the title's own threads (loading, recording).
+                // SAFETY: a plain call on our own thread.
+                unsafe {
+                    use windows::Win32::System::Threading::*;
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                }
+                loop {
+                    let asked = Instant::now();
+                    let p = next();
+                    let began = Instant::now();
+                    BUSY.fetch_add(1, Ordering::Relaxed);
+                    p.make();
+                    BUSY.fetch_sub(1, Ordering::Relaxed);
+                    let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+                    WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
+                    WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
+                    finished();
+                }
+            });
             if let Err(e) = spawned {
                 tracing::warn!(error = %e, "host pipeline workers: one not started");
             } else {
@@ -1451,6 +1469,15 @@ fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipeline_worker_stack_is_larger_only_under_wine_by_default() {
+        assert_eq!(worker_stack_for(None, false), None);
+        assert_eq!(worker_stack_for(None, true), Some(64 << 20));
+        assert_eq!(worker_stack_for(Some("0"), true), None);
+        assert_eq!(worker_stack_for(Some(" 96 "), false), Some(96 << 20));
+        assert_eq!(worker_stack_for(Some("2048"), true), Some(1024 << 20));
+    }
 
     #[test]
     fn parse_wait_budget_handles_opt_in_values() {
