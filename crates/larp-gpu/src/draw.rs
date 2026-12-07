@@ -350,7 +350,6 @@ pub(crate) struct State {
     host_viewports_valid: bool,
     scissors: Vec<RECT>,
     host_scissors_valid: bool,
-    hud_scissors: Vec<RECT>,
     blend: Option<[f32; 4]>,
     host_blend_valid: bool,
     stencil: Option<u32>,
@@ -1628,6 +1627,10 @@ static HEAP_PICKS: std::sync::Mutex<Option<std::collections::HashMap<usize, Pick
 /// it after unlocking because large heaps can retain many descriptor records.
 pub(crate) fn forget_heap(host: &crate::descriptor::host::HostHeap) {
     let host_ptr = std::ptr::from_ref(host) as usize;
+    forget_heap_at(host_ptr);
+}
+
+fn forget_heap_at(host_ptr: usize) {
     let gone = HEAP_PICKS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -2030,7 +2033,6 @@ impl State {
             host_viewports_valid,
             scissors,
             host_scissors_valid,
-            hud_scissors,
             blend,
             host_blend_valid,
             stencil,
@@ -2098,7 +2100,6 @@ impl State {
         *host_viewports_valid = false;
         scissors.reuse();
         *host_scissors_valid = false;
-        hud_scissors.reuse();
         *blend = None;
         *host_blend_valid = false;
         *stencil = None;
@@ -7406,9 +7407,7 @@ fn viewports_eq(a: &[D3D12_VIEWPORT], b: &[D3D12_VIEWPORT]) -> bool {
 #[inline]
 fn rects_eq(a: &[RECT], b: &[RECT]) -> bool {
     a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| {
-            x.left == y.left && x.top == y.top && x.right == y.right && x.bottom == y.bottom
-        })
+        && a.iter().zip(b).all(|(x, y)| x.left == y.left && x.top == y.top && x.right == y.right && x.bottom == y.bottom)
 }
 
 #[inline]
