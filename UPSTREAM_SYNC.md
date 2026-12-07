@@ -46,4 +46,13 @@ These exclusions are architectural compatibility decisions, not claims that the 
 
 ## Runtime benchmarks and remaining validation
 
-Three six-minute ray-tracing-enabled (`VICTORY_BENCH=rt`) runs per branch are required on the same machine and game route. Results will be recorded here after completing the six runs. No FPS or frame-time improvement is claimed until then. Runtime confidence still depends on repeatable benchmark data and gameplay checks for image correctness, storage streaming, audio, and frame-generation pacing on this AMD/Linux setup.
+Six valid three-minute ray-tracing-enabled runs were completed on the same machine, with frame generation off, FSR quality at 4K output, `KEEP_FREE=4096`, and `VICTORY_BENCH_ROUTE=drive`. Each route sample records 150 seconds after its 30-second route warm-up. Hardware/software: Ryzen 5 7600, Radeon RX 7800 XT (RADV 26.3.1), NixOS 26.05, kernel 7.3.5-cachyos. The `drive` route is explicitly experimental: its AI may take varying paths, so these results are indicative rather than a fixed-scene performance claim.
+
+| Branch | Average FPS, runs | Median | 1% low, runs | Median |
+|---|---:|---:|---:|---:|
+| LARP-AMD-Linux baseline (`20747c70`) | 25.1, 25.9, 25.3 | 25.3 | 14.7, 16.0, 15.5 | 15.5 |
+| `dev` (source head `1572c47b`) | 25.6, 25.7, 25.3 | 25.6 | 16.3, 16.1, 15.8 | 16.1 |
+
+The observed median difference is +1.2% average FPS and +3.9% 1% low for `dev`. Given the experimental route's path variation and the small sample, this does not establish a repeatable performance gain. `downtown` did not find ground at its start coordinate on this setup. Some `drive` attempts also hit the route's 60-second terrain-load timeout; only runs whose report says `route_status=ran` are included above. Detailed per-run reports are in ignored local paths `local/benchmark/20261207-183828-rt`, `local/benchmark/20261207-184300-rt`, `local/benchmark/20261207-185033-rt`, `local/benchmark/20261207-190256-rt`, `local/benchmark/20261207-190720-rt`, and `local/benchmark/20261207-191405-rt`.
+
+Runtime confidence still depends on repeatable fixed-scene measurements and gameplay checks for image correctness, storage streaming, audio, and frame-generation pacing on this AMD/Linux setup.

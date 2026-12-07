@@ -69,11 +69,14 @@ the benchmark path.
 For example, the xmem benchmark mode remains available:
 
 ```sh
-./run.sh play VICTORY_BENCH=rt VICTORY_BENCH_MINUTES=6
+./run.sh play VICTORY_BENCH=rt VICTORY_BENCH_MINUTES=3 VICTORY_BENCH_ROUTE=drive
 ```
 
-It runs the benchmark and exits on its own. Omit `VICTORY_BENCH` for normal
-gameplay.
+This enables ray tracing and closes the game after the timed run. The
+experimental `drive` route uses the game's AI and may vary between runs;
+`downtown` is intended as the fixed route, though its start terrain did not
+load on the current test setup.
+Omit `VICTORY_BENCH` for normal gameplay.
 
 ## Frame generation and current validation
 
