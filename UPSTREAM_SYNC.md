@@ -59,3 +59,26 @@ Six valid three-minute ray-tracing-enabled runs were completed on the same machi
 The observed median difference is +1.2% average FPS and +3.9% 1% low for `dev`. Given the experimental route's path variation and the small sample, this does not establish a repeatable performance gain. `downtown` did not find ground at its start coordinate on this setup. Some `drive` attempts also hit the route's 60-second terrain-load timeout; only runs whose report says `route_status=ran` are included above. Detailed per-run reports are in ignored local paths `local/benchmark/20261207-183828-rt`, `local/benchmark/20261207-184300-rt`, `local/benchmark/20261207-185033-rt`, `local/benchmark/20261207-190256-rt`, `local/benchmark/20261207-190720-rt`, and `local/benchmark/20261207-191405-rt`.
 
 Runtime confidence still depends on repeatable fixed-scene measurements and gameplay checks for image correctness, storage streaming, audio, and frame-generation pacing on this AMD/Linux setup.
+
+## ReVictory-RDNA3 synchronization
+
+- ReVictory source reviewed: `6caee830fa5e2fa686f452375947efe51a81b23a` (`revictory/main`, README identifies its engine base as LARP v1.1.6).
+- Integrated candidate: `53bfedf9` on `dev`, based on LARP-AMD-Linux `main` commit `eac6763d`.
+- The README's main measured changes were mapped to their actual ReVictory/LARP commits before porting. Pipeline retention and warm-start improvements (`c7325fa0`, LARP `8c4dd45c`/`fa4c25ab`), memory commit headroom and pipeline brake (`c7325fa0`), empty-list submission (`4af9fa6b`, LARP `f4643bdc`), and the follow-up present correctness fix (`7fa3d9b9`) are integrated in `ef91d8fb`, `710ea6af`, `7a7feb50`, and `eadb740a` respectively.
+- Related performance and stability adaptations: copy planning, descriptor fast paths, and streaming lock/scratch reductions (`f96cde3c`, `29228866`, `10c22db6`, `a2b7d9a1`); placed-texture CPU read fixes (`a4235ce8`, `ff8461c9`); Wine worker stack and hot-guard configuration (`385b9006`, `b88b9210`); per-present timing diagnostics (`aa1e9ab2`); and audio mixer unlock safety (`53bfedf9`). The LARP-AMD moving main has an equivalent audio fix (`96dac891`), but it was absent from the pinned baseline used by this fork.
+- FSR selection was already supported locally. ReVictory's launcher, Windows setup/page-file UI, bundled Windows/NVIDIA runtime, and cheat overlay were excluded from the Linux runtime. Its experiments that worsened frame pacing or lowered performance (skipping draws and background pipeline construction) were not ported. The NVIDIA-oriented no-sparse default was also excluded to preserve AMD behavior.
+- Victory-xmem, Wine/Proton, RADV, Linux dependencies, configuration, and build/launch scripts remain the runtime environment. AMD capability behavior stays enabled; no mandatory NVIDIA or Windows-only runtime dependency was introduced.
+
+### ReVictory candidate build and benchmarks
+
+The full `./build.sh` release build passed in the documented Nix shell at `53bfedf9`. Three valid three-minute RT runs were then completed on `dev`; each used the `drive` route, and each report has `route_status=ran`. Settings and hardware were the same as the prior comparison above: RT on, frame generation off, FSR Quality at 2560x1440 render / 3840x2160 output, `KEEP_FREE=4096`; Ryzen 5 7600, Radeon RX 7800 XT, RADV 26.3.1, NixOS 26.05, kernel 7.3.5-cachyos, 30 GB RAM. Each recorded 150 seconds after 30 seconds of route warm-up.
+
+| `dev` run | Average FPS | 1% low | Valid route report |
+|---|---:|---:|---|
+| `20261207-215443-rt` | 25.7 | 17.1 | `route_status=ran` |
+| `20261207-215851-rt` | 26.1 | 16.6 | `route_status=ran` |
+| `20261207-220826-rt` | 25.9 | 16.8 | `route_status=ran` |
+
+The median is 25.9 average FPS and 16.8 FPS 1% low, versus the existing `main` baseline medians of 25.3 and 15.5. That is +2.4% and +8.4% in this small sample. The drive route is AI-driven and varies; these results do not prove a repeatable gain or guarantee performance on other systems. Two additional attempts were excluded because the route ground failed to load; the benchmark reports marked them `failed_after_setup`. Reports for the three included runs are in ignored local paths listed above and `local/benchmark/20261207-215443-rt`, `local/benchmark/20261207-215851-rt`, and `local/benchmark/20261207-220826-rt`.
+
+The game's library tests include the new audio unlock regression test, which passed. The broader game library suite still has one unrelated host-font glyph assertion failure (`prompts::font::tests::the_host_font_outlines_every_label_character_within_its_advance`); rerunning with only that test excluded passes the other 60 tests. That test was not disabled or changed. Runtime visual correctness, long-session stability, and repeatability of frame-time improvements still need user gameplay validation on this AMD/Linux setup.

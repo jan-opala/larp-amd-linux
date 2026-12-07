@@ -81,22 +81,25 @@ Omit `VICTORY_BENCH` for normal gameplay.
 ### Benchmark snapshot
 
 Three valid runs per source revision were recorded on 2026-12-07 using the
-ray-tracing benchmark route. The route warms up for 30 seconds, then records
-150 seconds of frame data during a three-minute session. Settings were RT on,
-frame generation off, FSR Quality with 4K output, `KEEP_FREE=4096`, and
-`VICTORY_BENCH_ROUTE=drive`. Hardware/software: Ryzen 5 7600, Radeon RX 7800
-XT on RADV 26.3.1, NixOS 26.05, kernel 7.3.5-cachyos.
+ray-tracing benchmark route. Each session lasts three minutes; after the route
+starts, it warms up for 30 seconds and records 150 seconds of frame data.
+Settings were RT on, frame generation off, FSR Quality (2560x1440 render) with
+3840x2160 output, `KEEP_FREE=4096`, and `VICTORY_BENCH_ROUTE=drive`.
+Hardware/software: Ryzen 5 7600, Radeon RX 7800 XT on RADV 26.3.1, NixOS
+26.05, kernel 7.3.5-cachyos, 30 GB RAM.
 
 | Source | Average FPS (three runs; median) | 1% low (three runs; median) |
 |---|---:|---:|
 | Linux baseline `20747c70` | 25.1, 25.9, 25.3; **25.3** | 14.7, 16.0, 15.5; **15.5** |
-| synchronized `dev` `1572c47b` | 25.6, 25.7, 25.3; **25.6** | 16.3, 16.1, 15.8; **16.1** |
+| earlier synchronized `dev` `1572c47b` | 25.6, 25.7, 25.3; **25.6** | 16.3, 16.1, 15.8; **16.1** |
+| ReVictory-integrated `dev` `53bfedf9` | 25.7, 26.1, 25.9; **25.9** | 17.1, 16.6, 16.8; **16.8** |
 
-This is an indicative comparison, not a repeatable performance claim: the
-experimental AI-driven route can take different paths. The median changed by
-about +1.2% average FPS and +3.9% 1% low. These measurements predate the later
-Jason face-animation correctness fix and do not measure it. New changes should
-be compared against the merged `main` with the same route and settings.
+Compared with the three-run Linux baseline, the latest `dev` median is +2.4%
+average FPS and +8.4% on the 1% low. This is an indicative result, not a
+repeatable performance claim: the experimental AI-driven route can take
+different paths. Only runs with `route_status=ran` are included. The earlier
+partial-sync benchmark is retained for context; it is not the latest candidate
+measurement. No FPS improvement is claimed beyond these measurements.
 
 ## Frame generation and current validation
 
