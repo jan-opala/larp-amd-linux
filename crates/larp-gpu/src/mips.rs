@@ -2314,8 +2314,24 @@ pub fn placed_row_prefix(handle: u64, len: usize) -> Option<Arc<[u8]>> {
         let r = record(m, handle).ok()?;
         let l = r.loaded.as_ref()?;
         let bytes = l.row_prefix.as_ref()?;
-        (bytes.len() >= len || bytes.len() < r.range.size as usize).then(|| bytes.clone())
+        row_prefix_covers(bytes.len(), r.range.size, len).then(|| bytes.clone())
     })
+}
+
+fn row_prefix_covers(prefix_len: usize, placement_len: u64, requested_len: usize) -> bool {
+    prefix_len >= requested_len || placement_len < requested_len as u64
+}
+
+#[cfg(test)]
+mod row_prefix_tests {
+    use super::row_prefix_covers;
+
+    #[test]
+    fn only_a_complete_prefix_or_short_placement_can_serve_the_reader() {
+        assert!(row_prefix_covers(32, 4096, 32));
+        assert!(!row_prefix_covers(32, 4096, 64));
+        assert!(row_prefix_covers(16, 16, 32));
+    }
 }
 
 /// A level's subresources, one per slice, and their footprints packed in a
