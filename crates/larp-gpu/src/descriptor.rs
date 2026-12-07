@@ -316,6 +316,13 @@ impl Drop for Heap {
     fn drop(&mut self) {
         let at = std::ptr::from_ref::<Heap>(self) as usize;
         shader_heaps_change(|heaps| heaps.retain(|&(_, _, h)| h != at));
+        // The per-HostHeap draw and memory caches use its address as a key.
+        // Remove those entries before this heap's HostHeap is dropped, so a
+        // later allocation reusing the address cannot inherit stale state.
+        if let Some(Some(host)) = self.host.get() {
+            crate::draw::forget_heap(host);
+            crate::memory::forget_heap(host);
+        }
     }
 }
 
