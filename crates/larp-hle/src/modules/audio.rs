@@ -396,7 +396,6 @@ pub extern "system" fn AcpHalReleaseShapeContexts() -> HRESULT {
     match lock(&CONTEXTS).take() {
         Some(arrays) => {
             *XMA.write().unwrap_or_else(|e| e.into_inner()) = Xma::EMPTY;
-            lock(&CARRIES).kept.clear();
             lock(&SEEN_FLOWGRAPHS).clear();
             arrays.iter().for_each(|&p| heap_free(p as *mut u8));
             S_OK
