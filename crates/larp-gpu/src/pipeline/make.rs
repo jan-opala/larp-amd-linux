@@ -1221,11 +1221,84 @@ fn start(p: &Arc<Pending>, priority: u8) {
 fn next() -> Arc<Pending> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
+        memory_line(&queue);
+        if braking(&queue) {
+            // Requested pipelines bypass the brake. Nothing is popped while
+            // waiting; a request notification wakes a worker promptly.
+            queue = AVAILABLE
+                .wait_timeout(queue, Duration::from_millis(250))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+            continue;
+        }
         if let Some(p) = queue.pop() {
             return p;
         }
         queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
     }
+}
+
+const BRAKE_LOW: u64 = 6 << 30;
+const BRAKE_HIGH: u64 = 10 << 30;
+const BRAKE_FOR: Duration = Duration::from_secs(60);
+
+/// Since when the workers brake, and whether the time limit has elapsed.
+static BRAKE: Mutex<(Option<Instant>, bool)> = Mutex::new((None, false));
+
+fn braking(queue: &Queue) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("LARP_PIPELINE_COMMIT_BRAKE").is_none_or(|v| v != "0")) {
+        return false;
+    }
+    let asked = queue.requested.iter().any(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED);
+    if asked || queue.queued.is_empty() {
+        return false;
+    }
+    let Some(left) = crate::commit::commit_left() else { return false };
+    let mut brake = BRAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    match *brake {
+        (None, _) if left < BRAKE_LOW => {
+            *brake = (Some(Instant::now()), false);
+            tracing::warn!(
+                left_gb = gib(left),
+                resume_gb = gib(BRAKE_HIGH),
+                timeout_s = BRAKE_FOR.as_secs(),
+                "pipeline workers paused unrequested work due to low commit headroom (LARP_PIPELINE_COMMIT_BRAKE=0 disables this)"
+            );
+            true
+        }
+        (None, _) => false,
+        (Some(since), gave_up) if left >= BRAKE_HIGH => {
+            *brake = (None, false);
+            if !gave_up {
+                tracing::info!(seconds = since.elapsed().as_secs_f32(), "pipeline workers resumed after commit headroom recovered");
+            }
+            false
+        }
+        (Some(_), true) => false,
+        (Some(since), false) if since.elapsed() >= BRAKE_FOR => {
+            brake.1 = true;
+            tracing::warn!(left_gb = gib(left), "pipeline workers resumed after commit brake timeout");
+            false
+        }
+        (Some(_), false) => true,
+    }
+}
+
+fn memory_line(queue: &Queue) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static START: OnceLock<Instant> = OnceLock::new();
+    if queue.queued.is_empty() && queue.requested.is_empty() {
+        return;
+    }
+    let now = START.get_or_init(Instant::now).elapsed().as_secs() + 1;
+    let last = LAST.load(Ordering::Relaxed);
+    if now < last + 30 || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return;
+    }
+    let left_gb = crate::commit::commit_left().map(|b| b as f64 / (1u64 << 30) as f64);
+    tracing::info!(waiting = WAITING.load(Ordering::Relaxed), ?left_gb, "pipeline queue and available commit headroom");
 }
 
 /// How many workers make pipelines: three quarters of the logical
