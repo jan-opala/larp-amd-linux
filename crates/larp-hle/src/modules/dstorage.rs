@@ -789,16 +789,13 @@ impl Lane {
     }
 }
 
-/// Staging bytes a request holds while it runs: what it buffers between
-/// the file and the destination. Raw reads go straight to their
-/// destination, memory sources need none (as on the console).
+/// Staging bytes a request holds while it runs: file reads use a source
+/// buffer, and zlib before BCPack also holds the inflated source beside it.
 fn staging_bytes(request: &Request) -> u64 {
-    let buffered = request.options & (ZLIB | BCPACK) != 0;
-    if buffered && request.options & MEMORY_SOURCE == 0 {
-        u64::from(request.source_size)
-    } else {
-        0
-    }
+    let file = request.options & MEMORY_SOURCE == 0;
+    let two_stages = request.options & ZLIB != 0 && request.options & BCPACK != 0;
+    u64::from(file) * u64::from(request.source_size)
+        + u64::from(two_stages) * u64::from(request.intermediate_size)
 }
 
 /// Notifies `larp_gpu::mips` that an unrun read's transient mip buffer failed
