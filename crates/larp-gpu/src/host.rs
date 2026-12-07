@@ -1624,6 +1624,9 @@ pub(crate) struct HostList {
     /// texture the list names alive until it is reset, even if the title
     /// releases the resource first.
     named: Mutex<FastMap<usize, Named>>,
+    /// A global barrier or query was recorded: this list must execute even
+    /// when it has no draw, dispatch, or deferred resource work.
+    must_run: std::sync::atomic::AtomicBool,
     /// The layouts the list's title barriers leave their textures in, in
     /// recorded order: host copy, subresource range, host layout. Applied
     /// to the textures when the list is submitted
@@ -5903,6 +5906,7 @@ impl Host {
                 held_lately: Default::default(),
                 scratch: Mutex::default(),
                 named: Mutex::default(),
+                must_run: std::sync::atomic::AtomicBool::new(false),
                 entries: Mutex::default(),
                 away: Mutex::default(),
                 twins: Mutex::default(),
@@ -8729,6 +8733,8 @@ impl Host {
             // allocator may have been reset since.
             if list.released() {
                 crate::allocators::skipped();
+            } else if list.skippable() {
+                crate::allocators::skipped_empty();
             } else {
                 #[cfg(feature = "diagnostics")]
                 if list.untouched() {
@@ -9538,6 +9544,7 @@ impl HostList {
         crate::query::reset(self);
         self.zones.reset();
         self.named.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.must_run.store(false, Ordering::Relaxed);
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -10006,6 +10013,21 @@ impl HostList {
             }
         }
         self.named.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    pub(crate) fn must_run(&self) {
+        self.must_run.store(true, Ordering::Relaxed);
+    }
+
+    /// Empty command lists need no queue submission unless they order or
+    /// count GPU work. Keep them when timestamps are active, since skipping
+    /// would change the timing data.
+    pub(crate) fn skippable(&self) -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var("LARP_SKIP_EMPTY_LISTS").map_or(true, |v| v.trim() != "0"))
+            && !crate::cardzones::on()
+            && !self.must_run.load(Ordering::Relaxed)
+            && self.untouched()
     }
 
     /// Notes a pipeline the list binds.
