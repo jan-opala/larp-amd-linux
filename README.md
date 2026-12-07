@@ -69,7 +69,7 @@ the benchmark path.
 For example, the xmem benchmark mode remains available:
 
 ```sh
-./run.sh play VICTORY_BENCH=nort
+./run.sh play VICTORY_BENCH=rt VICTORY_BENCH_MINUTES=6
 ```
 
 It runs the benchmark and exits on its own. Omit `VICTORY_BENCH` for normal

@@ -1,0 +1,49 @@
+# Upstream synchronization
+
+## Revisions
+
+- Working-tree baseline (LARP-AMD-Linux `main`): `20747c7033c1a0143038f0395a5ba150283abedc`.
+- LARP-AMD baseline: `52b27468d8b3126c0d89d449e978b2af69a61d94` (4.5.1, 2026-12-06).
+- Original LARP reviewed: `6410ff7e92b16179f995fc42708895a9ccb3909f` (`main`, 2026-12-07).
+- AMD/LARP common history: `f20975613ed3574707bf72653392b5b70da2801a`.
+
+The upstream AMD release refs and tags were fetched and reviewed alongside original LARP `main`, its AMD branches and release tags. The integration was performed on `dev`, with per-change commits and original upstream hashes retained in commit subjects or bodies where practical. The AMD source is the comparison baseline; the LARP-AMD-Linux changes over it were treated as Linux/Victory-xmem adaptations and preserved.
+
+## Integrated
+
+- XAsync race and lifetime fixes: `0a9cc063`, `0d5e92c0`, and `87e3ce90` close result/status TOCTOU and use-after-free windows, track queue work, and honor termination waits and delayed callback cancellation.
+- GPU resource and synchronization fixes: `09f94395`, `13e71fe8`, `7d92e863`, `555f4531`, `1a285779`, `b217c7ea`, `3b064aeb`, and `ed3d31d0` improve allocator/query reuse, realloc statistics safety, sparse range arithmetic, fence waits, mapped-view lookup, descriptor heap cleanup, and shadow-pool memory bounds.
+- Storage, input, and loader fixes: `21c1c03e`, `a9a94f50`, `56e98078`, `ba76d6f5`, `dee0d4fd`, and `a727d701` cover mip destination cleanup, staging fairness and bounded worker counts, input buffer reuse, crash metadata validation, and safe detour writes. DirectStorage staging accounting was adapted to this port's Linux-safe file-read bounce buffers and covered by tests.
+- Audio flowgraph diagnostics from `f36f3702`, adapted to the local audio graph representation.
+- AMD shader correctness from `1759379086d27a7fd1aa15919cb7beb994adac12` and `c17045ac3c877657240f628177018639455015fc`: prevent merging uniform and non-uniform heap indices while retaining same-kind reuse. Regression tests cover both cases.
+- AMD multi-CCD behavior from `46f8f104`: symmetric equal-cache CCDs stay unbound by default; `LARP_CORES=ccd` opts into one sufficiently large CCD. Existing heterogeneous-cache placement remains intact.
+- The RT-instance-table sorted cursor optimization (`d30dae38`) was applied from original LARP.
+
+## Linux and Victory-xmem adaptations
+
+The existing Linux runner, Wine/Proton path, RADV/Vulkan dependencies, Victory-xmem memory and rendering hooks, settings, and launch procedures remain in place. Changes were adapted at source level where the Linux port diverges: local audio flowgraph state, local PlayStation pad types, Linux file-read staging buffers, and shader heap-index representation. No Windows-only or NVIDIA-only runtime dependency was added. `LARP_DSTORAGE_WORKERS` and `LARP_CORES` are documented in `docs/SETTINGS.md`.
+
+## Reviewed but not integrated
+
+- Shader compilation parallelism (`dc8fb7bd`) and several shader lowering changes: the local translator has extensive Victory-specific lowering changes and does not share the upstream architecture; importing the upstream implementation would replace those changes and could not be validated as an isolated improvement.
+- Descriptor lock striping (`b6c013df`) and compact memory-copy indexing (`6686d241`): the relevant local descriptor and memory paths have diverged substantially; the upstream patch did not apply as a behavior-preserving change. Heap lifetime cleanup was independently adapted.
+- Empty command-list submission fast path (`d9645637`) and presentation fast path (`58079994`): both depend on upstream command-list/host ownership and presentation architecture that differs materially from the local Linux/Victory implementation.
+- Agility SDK PE parsing (`f30f2214`): applies to Windows SDK selection and has no corresponding Linux/Wine runtime path here.
+- Broader audio/DSP/XMA scratch-buffer reuse (`99dfaf28`): the local audio implementation is substantially different; safely porting it requires audio-output and workload validation beyond the available unit tests.
+- Experimental AMD frame-generation pacing/instrumentation changes were reviewed but not substituted for the local FSR/MLFG paths, which have different scheduling and presentation ownership.
+- Upstream improvements already present in the AMD baseline, including the descriptor spin limit and FSR frame-generation version selection, were not duplicated.
+
+These exclusions are architectural compatibility decisions, not claims that the upstream changes lack merit. They remain candidates for separate subsystem work with targeted Linux runtime validation.
+
+## Build and tests
+
+- Intended Linux development environment: `nix-shell -I nixpkgs=channel:nixos-unstable`; project build targets the source-only Windows binary used by the Linux Wine launcher.
+- Full `./build.sh` release build: passed on `dev` after synchronization.
+- HLE library tests: 85 passed, 0 failed, 3 ignored.
+- GPU library tests under Wine/RADV on AMD Radeon RX 7800 XT: 19 passed, 0 failed, 2 ignored. AMD Radeon(TM) Graphics was also enumerated by Vulkan.
+- Shader library tests: 2 passed, 0 failed.
+- Ignored tests require attached PlayStation hardware or a private populated shader cache/timing setup.
+
+## Runtime benchmarks and remaining validation
+
+Three six-minute ray-tracing-enabled (`VICTORY_BENCH=rt`) runs per branch are required on the same machine and game route. Results will be recorded here after completing the six runs. No FPS or frame-time improvement is claimed until then. Runtime confidence still depends on repeatable benchmark data and gameplay checks for image correctness, storage streaming, audio, and frame-generation pacing on this AMD/Linux setup.
