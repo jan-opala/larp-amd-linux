@@ -82,3 +82,62 @@ The full `./build.sh` release build passed in the documented Nix shell at `53bfe
 The median is 25.9 average FPS and 16.8 FPS 1% low, versus the existing `main` baseline medians of 25.3 and 15.5. That is +2.4% and +8.4% in this small sample. The drive route is AI-driven and varies; these results do not prove a repeatable gain or guarantee performance on other systems. Two additional attempts were excluded because the route ground failed to load; the benchmark reports marked them `failed_after_setup`. Reports for the three included runs are in ignored local paths listed above and `local/benchmark/20261207-215443-rt`, `local/benchmark/20261207-215851-rt`, and `local/benchmark/20261207-220826-rt`.
 
 The game's library tests include the new audio unlock regression test, which passed. The broader game library suite still has one unrelated host-font glyph assertion failure (`prompts::font::tests::the_host_font_outlines_every_label_character_within_its_advance`); rerunning with only that test excluded passes the other 60 tests. That test was not disabled or changed. Runtime visual correctness, long-session stability, and repeatability of frame-time improvements still need user gameplay validation on this AMD/Linux setup.
+
+## CPU optimization pass on the accepted ReVictory candidate
+
+- Working branch: `dev`, starting at accepted LARP-AMD-Linux `main` commit
+  `29a179c91ff0bb64724c88745c64f177008b6922`; current candidate commit is
+  `25309066`.
+- Original LARP reviewed: `bf4bcefcaa892c4966ddc4e6b78c6f7585d8bb08`.
+- LARP-AMD known source baseline: `52b27468d8b3126c0d89d449e978b2af69a61d94`;
+  fetched current AMD `main`: `122dec1d`.
+- ReVictory reviewed: `6caee830fa5e2fa686f452375947efe51a81b23a`.
+
+Integrated runtime CPU changes, with source commit references retained in commit
+subjects:
+
+- Original LARP `5c43fe66`: bit-exact deduplication of repeated graphics state,
+  batched barrier tracking, and larger thread-local recording caches. Kept the
+  existing AMD heap/state behavior and made the heap-cleanup tests use this
+  fork's `HostHeap` API.
+- Original LARP `feb3edc1`: mimalloc as the Rust global allocator, with the
+  diagnostics `Counting` wrapper composed around it. This applies to the LARP
+  process allocations (including Rust-backed xmem allocation), not the title's
+  CRT or driver allocators.
+- Original LARP `0db921c3`, `e81f3a05`, `419f724a`, `78e65bc0`, and `0e17413b`:
+  lock-free/read-fast paths for GPU resource bounds, finals and private object
+  data; less queue rescanning; and reuse of frame intervals.
+- Original LARP `3bf768cf` and `fbe7875b`: write only changed root-constant
+  spans and compact joined resource ranges in place.
+- Original LARP experimental agent change `93df351c`: reuse scratch storage
+  for card-range processing. Adapted as `9a4e037c`.
+- The benchmark route fix `25309066` removes the 60-second drive-route ground
+  wait. It requests collision and tries the ground query once, then starts at
+  `z=0` when the game cannot answer. This is test-route behavior, not a game
+  runtime optimization.
+
+The shader translator optimization `dc8fb7bd` was reviewed but not ported in
+this pass. Its hot-path implementation overlaps extensively with AMD-edited
+translator logic (the lowering file has substantial line-level divergence),
+and its measured gains are shader-catalog translation time rather than steady
+frame CPU time. Replacing the subsystem without per-shader output equivalence
+validation would risk AMD shader behavior. Original LARP's untouched-list
+submission optimization `d9645637` was also not duplicated: LARP-AMD already
+skips empty command lists via `LARP_SKIP_EMPTY_LISTS`, with different barrier
+and timestamp handling. Experimental large-scale queue/descriptor lock-free
+rewrites were left out because they depend on upstream ownership structures
+not present in this fork.
+
+The Linux release build passed before the final route-start-only adjustment.
+GPU library tests passed (49 passed, 6 ignored); loader library tests passed
+(20 passed). No i7-9700 was available to validate the reported 20 ms CPU frame.
+
+The user stopped the new comparison while the drive route was waiting for
+terrain. Two valid accepted-main runs completed (`route_status=ran`):
+`20261207-224207-rt` at 25.8 average / 17.1 1% low and
+`20261207-224630-rt` at 25.6 / 14.1. The two-run median is 25.7 / 15.6.
+These are only partial baseline data; no CPU-candidate benchmarks were
+completed, so there is no measured candidate gain or stability result. The
+three-run-per-branch comparison remains incomplete. The route no longer blocks
+on terrain in the latest `dev` commit, but this fix has not been runtime-tested.
+The candidate remains on `dev` and is not merged into `main` for review.

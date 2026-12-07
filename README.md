@@ -130,3 +130,40 @@ This snapshot incorporates source from LARP-AMD 4.5.1
 [UPSTREAMS.md](UPSTREAMS.md) for provenance and adaptation notes. The project
 is licensed under GPL-3.0-or-later; see [LICENSE](LICENSE) and
 [THIRD-PARTY.md](THIRD-PARTY.md).
+
+## CPU optimization candidate for review
+
+The current `dev` candidate starts from accepted LARP-AMD-Linux `main`
+`29a179c91ff0bb64724c88745c64f177008b6922`. It ports CPU-side upstream work
+from original LARP `bf4bcefc` and selected commits from the ReVictory history
+recorded in [UPSTREAM_SYNC.md](UPSTREAM_SYNC.md). The changes reduce repeated
+graphics-state calls, batch resource-barrier tracking, enlarge thread-local
+recording caches, reuse frame and heap-event scratch storage, avoid redundant
+root-constant writes, and compact joined resource ranges in place. The Rust
+global allocator now uses mimalloc, including the diagnostics allocation
+counter wrapper. Victory-xmem, Linux/Wine/RADV behavior and AMD shader
+workarounds remain enabled.
+
+Validation on this workstation: `./build.sh` completed in the documented Nix
+shell; GPU library tests passed (49 passed, 6 ignored), and loader library
+tests passed (20 passed). No i7-9700 system was available, so the specific
+20 ms CPU-frame case has not been measured here.
+
+The benchmark comparison was stopped at the user's request after the drive
+route stalled during terrain streaming. Two valid three-minute RT runs on
+accepted `main` completed before the stop. Each report says `route_status=ran`
+and records 150 seconds after 30 seconds of route warm-up. Settings and
+hardware match the snapshot above.
+
+| Accepted `main` run | Average FPS | 1% low | Route status |
+|---|---:|---:|---|
+| `20261207-224207-rt` | 25.8 | 17.1 | ran |
+| `20261207-224630-rt` | 25.6 | 14.1 | ran |
+
+Two-run median: 25.7 average FPS and 15.6 FPS 1% low. These samples are only
+a partial baseline; there are no benchmark measurements for the CPU candidate,
+so this does not establish a performance change. The drive route's ground
+wait has since been removed on `dev`: it now makes one ground-height query and
+falls back to `z=0` instead of blocking for up to 60 seconds. This route fix
+has not yet been rebenchmarked. The candidate is left on `dev` for review and
+has not been merged into `main`.
