@@ -2,6 +2,13 @@
 
 [Back to README](../README.md)
 
+## Audio device setup
+
+If Wine cannot initialize the default playback device, LARP now logs that it
+is running without audio and repairs a game audio-mixer lock leak that could
+otherwise stop the title after roughly 15 seconds (`+0x4dcbc9d`). Sound may
+remain unavailable until the playback device changes or the game restarts.
+
 Build the diagnostics profile with:
 
 ```sh
