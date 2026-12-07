@@ -8208,6 +8208,12 @@ impl Host {
     /// Runs closed lists and waits for them, and with [`late`] for
     /// everything sent to the card before them, which is settled first.
     pub(crate) fn execute(&self, runs: &[&HostList]) {
+        // Our present lists record the back-buffer copy directly. That copy
+        // is not visible to `HostList::untouched`, so empty-list elision can
+        // otherwise leave the displayed image frozen when no overlay draws.
+        for list in runs {
+            list.must_run();
+        }
         let _ = self.submit(runs, false, false, crate::queues::GRAPHICS, [0; 2]);
     }
 
@@ -8665,6 +8671,8 @@ impl Host {
     /// it ran and was waited for after all.
     fn execute_own(&self, list: &HostList) -> u64 {
         late_threads();
+        // This is also a present-owned command list; always run its back-buffer copy.
+        list.must_run();
         let Some((submitted, sent)) = self.submit(&[list], true, true, crate::queues::GRAPHICS, [0; 2]) else {
             return 0;
         };
