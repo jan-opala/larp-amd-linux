@@ -1,0 +1,22 @@
+# Copy this file to run.conf and set GAME to the folder containing
+# game_scarlett_master.exe. Keep your local run.conf untracked.
+GAME=/path/to/your/game
+
+# LARP picture settings.
+LARP_RESOLUTION=1920x1080
+LARP_FRAME_RATE=60
+LARP_BORDERLESS=on
+LARP_UPSCALER=fsr
+LARP_UPSCALER_SCALE=0.667
+LARP_FSR_VERSION=4
+LARP_FRAME_GENERATOR=fsr
+LARP_FRAME_GENERATION=2x
+LARP_FG_HUDLESS=1
+LARP_FG_PACE_MADE=1
+
+# Enable LARP's ray-tracing hooks. Set to 0 to run without ray tracing.
+VICTORY_BVH_BUILDER=1
+
+# Optional Linux/Wine override. Leave unset to use the environment selected by
+# setup.sh and run.sh.
+# PATCHED_WINESERVER=/path/to/patched/wineserver

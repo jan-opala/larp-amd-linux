@@ -1,0 +1,6 @@
+# Source-only repository; the two required BCPack constant tables are exceptions.
+* text=auto eol=lf
+crates/victory-formats/src/bcpack-tables.bin binary
+crates/larp-formats/src/bcpack-tables.bin binary
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
