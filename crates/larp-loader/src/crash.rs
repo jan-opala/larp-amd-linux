@@ -373,8 +373,35 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if FATAL.contains(&unsafe { (*(*info).ExceptionRecord).ExceptionCode }) {
         // SAFETY: as above.
         unsafe { report("first-chance exception", info, false) };
+        // The title ends itself when its frame loop has stopped advancing.
+        // Its first-chance report otherwise shows only the watchdog thread;
+        // optionally capture every other thread while the process is still
+        // alive so the stalled work can be identified.
+        // SAFETY: the exception record was checked above.
+        let record = unsafe { &*(*info).ExceptionRecord };
+        if writes_zero(record) && stacks_at_kill() {
+            crate::stacks::dump_stacks();
+        }
     }
     EXCEPTION_CONTINUE_SEARCH
+}
+
+/// A write to address 0: the Series X title's watchdog kill after a long
+/// frame-loop stall (reported at title+0x2215c35 / +0x23cf683).
+fn writes_zero(record: &windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_RECORD) -> bool {
+    record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION
+        && record.NumberParameters >= 2
+        && record.ExceptionInformation[0] == 1
+        && record.ExceptionInformation[1] == 0
+}
+
+/// `LARP_STACKS_AT_KILL=1`: dump every thread once when the title watchdog
+/// writes to address 0, to show what stopped the frame loop.
+fn stacks_at_kill() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    *ON.get_or_init(|| std::env::var_os("LARP_STACKS_AT_KILL").is_some_and(|v| v == "1"))
+        && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// For an unhandled-exception filter: reports the exception that is about

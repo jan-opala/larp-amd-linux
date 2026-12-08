@@ -23,6 +23,7 @@ pub fn run(
     let cfg = larp_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = larp_loader::prepare(&original)?;
+    let original_hash = prepared.original_hash.clone();
     let hash = prepared.original_hash.to_hex();
     let build = larp_game::identify(&hash);
     match build {
@@ -36,8 +37,18 @@ pub fn run(
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
     larp_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
-    let image = larp_loader::load(&prepared, &images)?;
+    let image = Arc::new(larp_loader::load(&prepared, &images)?);
     if execute {
+        // The Series X title's range allocator can corrupt its free-list when
+        // two streaming workers resize slots at once. Apply the build-checked
+        // loader fix before any title code starts.
+        // SAFETY: the mapped title image is live and no title code has run yet.
+        unsafe {
+            larp_loader::range_allocator::apply(
+                image.base(),
+                image.info().size_of_image as usize,
+            );
+        }
         // The title's script natives drive xmem's fixed benchmark route.
         // SAFETY: this mapped image is live and no title code has run yet.
         unsafe {
@@ -239,12 +250,66 @@ pub fn run(
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
     // SAFETY: imports are bound; from here on we run title code.
-    let main = unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
+    let _title_watchdog = quiet_title_watchdog(image.base(), &original_hash);
+    let main = unsafe { image.clone().spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
     let code = main
         .join()
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
+    drop(_title_watchdog);
     println!("title exited with {code}");
     Ok(())
+}
+
+/// `LARP_TITLE_WATCHDOG=0` keeps the title's 30-second watchdog from turning
+/// a long stall into a process-ending null write. The title may still be
+/// stuck, but a temporary stream or driver stall can recover without losing
+/// the current run. Reassert the flag because the title clears it during
+/// startup.
+struct QuietTitleWatchdog {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for QuietTitleWatchdog {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
+            let _ = worker.join();
+        }
+    }
+}
+
+fn quiet_title_watchdog(base: usize, hash: &blake3::Hash) -> Option<QuietTitleWatchdog> {
+    if !std::env::var("LARP_TITLE_WATCHDOG").is_ok_and(|value| value.trim() == "0") {
+        return None;
+    }
+    let Some(flag) = larp_loader::watchdog_quit_flag(base, hash) else {
+        eprintln!("LARP_TITLE_WATCHDOG=0: watchdog site not verified for this title image");
+        return None;
+    };
+    eprintln!("LARP_TITLE_WATCHDOG=0: the title's 30-second watchdog is disabled");
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_stop = std::sync::Arc::clone(&stop);
+    match std::thread::Builder::new()
+        .name("larp-watchdog-off".into())
+        .spawn(move || loop {
+            if worker_stop.load(std::sync::atomic::Ordering::Acquire) {
+                break;
+            }
+            // SAFETY: the guard joins this worker before releasing the
+            // Arc<LoadedImage> that owns the mapped title.
+            unsafe { &*(flag as *const std::sync::atomic::AtomicU8) }
+                .fetch_or(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::park_timeout(std::time::Duration::from_millis(500));
+        })
+    {
+        Ok(worker) => Some(QuietTitleWatchdog { stop, worker: Some(worker) }),
+        Err(error) => {
+            eprintln!("LARP_TITLE_WATCHDOG=0: could not start watchdog flag thread: {error}");
+            None
+        }
+    }
 }
 
 /// The title's calls into the console's ray-tracing structure builder
