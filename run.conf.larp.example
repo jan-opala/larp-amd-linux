@@ -1,6 +1,15 @@
 # Copy this file to run.conf and set GAME to the folder containing
 # game_scarlett_master.exe. Keep your local run.conf untracked.
-GAME=/path/to/your/game
+
+GAME="PATH_TO_XBOX_GAME"
+
+# LARP-AMD runtime (the workspace's default executable).
+LARP_GAME_DIR="$GAME"
+LARP_DATA_DIR="$root/local/data"
+LARP_CACHE_DIR="$root/local/prefix/drive_c/users/devu/AppData/Local/larp/cache"
+LARP_SHADER_REPLACE="$root/target/shader-replace"
+LARP_FSR_PATH="$root/deps/fsr4"
+LARP_DXIL="$root/deps/dxc/dxil.dll"
 
 # LARP picture settings.
 LARP_RESOLUTION=1920x1080
@@ -13,9 +22,6 @@ LARP_FRAME_GENERATOR=fsr
 LARP_FRAME_GENERATION=2x
 LARP_FG_HUDLESS=1
 LARP_FG_PACE_MADE=1
-
-# Enable LARP's ray-tracing hooks. Set to 0 to run without ray tracing.
-VICTORY_BVH_BUILDER=1
 
 # Optional Linux/Wine override. Leave unset to use the environment selected by
 # setup.sh and run.sh.
