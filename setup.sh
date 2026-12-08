@@ -4,7 +4,8 @@ if (( EUID == 0 )); then
   echo "run setup.sh as your normal user, not with sudo: the build uses systemd-run --user and must not leave root-owned files in the checkout"
   exit 1
 fi
-source "$(dirname "$(readlink -f "$0")")/env.sh"
+# Setup always prepares the Wine prefix; Proton has its own explicit step.
+LARP_USE_PROTON=0 source "$(dirname "$(readlink -f "$0")")/env.sh"
 deps=$root/deps
 sys=$WINEPREFIX/drive_c/windows/system32
 
@@ -171,10 +172,6 @@ install_vkd3d() {
 }
 
 step_wine() {
-  if [ -n "${PROTON_DIR:-}" ]; then
-    echo "using Proton (${PROTON_DIR}); skipping vanilla wineserver patch build"
-    return
-  fi
   local ver dir=$deps/wine patch=$root/patches/wine.patch b=$deps/wineserver
   ver=$("$WINE_BIN" --version)
   local ref="${ver%% *}"
@@ -206,6 +203,61 @@ step_wine() {
   logged wineserver make -C "$b" -j"$(nproc)" server/wineserver
   echo "$ver" > "$b/version"
 }
+
+step_proton() {
+  local dest=$deps/proton-cachyos api asset checksum url name staging
+  read -r name url checksum < <(python3 <<'PY'
+import json, sys, urllib.request
+releases = json.load(urllib.request.urlopen('https://api.github.com/repos/CachyOS/proton-cachyos/releases?per_page=10'))
+for release in releases:
+    assets = {asset['name']: asset['browser_download_url'] for asset in release['assets']}
+    archives = [n for n in assets if n.endswith('-x86_64.tar.xz') and '-v3-' not in n and '-llvm' not in n]
+    if not archives:
+        continue
+    name = sorted(archives)[-1]
+    sums = [n for n in assets if n == name + '.sha512sum']
+    if not sums:
+        continue
+    checksum = urllib.request.urlopen(assets[sums[0]]).read().decode().split()[0]
+    print(name, assets[name], checksum)
+    break
+else:
+    raise SystemExit('No x86_64 Proton CachyOS release with SHA-512 checksum found')
+PY
+  )
+  if [ -z "${name:-}" ]; then echo "Could not find Proton CachyOS release"; exit 1; fi
+  if [ -x "$dest/files/bin/wine" ] && [ "$(cat "$dest/.larp-release" 2>/dev/null)" = "$name" ]; then
+    echo "Proton CachyOS $name is already installed"
+    return
+  fi
+  fetch_sha512() {
+    local url=$1 path=$2 sum=$3
+    if [ -f "$path" ] && echo "$sum  $path" | sha512sum -c --status; then return; fi
+    curl -fL --retry 3 -sS -o "$path.part" "$url"
+    echo "$sum  $path.part" | sha512sum -c --status || { echo "bad SHA-512: $url"; exit 1; }
+    mv "$path.part" "$path"
+  }
+  mkdir -p "$deps"
+  fetch_sha512 "$url" "$deps/$name" "$checksum"
+  staging=$(mktemp -d "$deps/proton-cachyos.XXXXXX")
+  tar -xJf "$deps/$name" -C "$staging"
+  local extracted
+  extracted=$(find "$staging" -mindepth 1 -maxdepth 1 -type d | head -n1)
+  [ -n "$extracted" ] && [ -x "$extracted/files/bin/wine" ] || { echo "unexpected Proton archive layout"; rm -rf "$staging"; exit 1; }
+  rm -rf "$dest"
+  mv "$extracted" "$dest"
+  echo "$name" > "$dest/.larp-release"
+  rm -rf "$staging" "$deps/$name"
+  echo "Installed $name at $dest"
+}
+
+step_prefix_proton() (
+  step_proton
+  LARP_USE_PROTON=1 PROTON="$deps/proton-cachyos" source "$root/env.sh"
+  sys=$WINEPREFIX/drive_c/windows/system32
+  step_prefix
+  step_win11
+)
 
 step_prefix() {
   if [ ! -f "$WINEPREFIX/system.reg" ]; then
@@ -245,7 +297,7 @@ step_fsr4() {
     protons=("$PROTON")
   else
     mapfile -t protons < <(ls -d /usr/share/steam/compatibilitytools.d/*/ "$HOME"/.local/share/Steam/compatibilitytools.d/*/ 2>/dev/null | sort -Vr)
-    protons=("$PROTON_DIR" "${protons[@]}" "$HOME/.local/share/Steam/steamapps/common/Proton - Experimental" "$HOME"/.local/share/Steam/steamapps/common/Proton*)
+    protons=("$PROTON_DIR" "$deps/proton-cachyos" "${protons[@]}" "$HOME/.local/share/Steam/steamapps/common/Proton - Experimental" "$HOME"/.local/share/Steam/steamapps/common/Proton*)
   fi
   for proton in "${protons[@]}"; do
     dll=$proton/files/lib/wine/x86_64-windows/amdxc64.dll
@@ -277,11 +329,11 @@ step_fsr4() {
 
 mkdir -p "$deps"
 export PATH=$deps/venv/bin:$PATH
-if (( $# == 0 )); then set -- sdk dlls mesa vkd3d wine prefix fsr4 larp; fi
+if (( $# == 0 )); then set -- sdk dlls mesa vkd3d wine proton prefix fsr4 prefix_proton larp; fi
 step_tools "$@"
 for step in "$@"; do
   case "$step" in
-    sdk|dlls|mesa|vkd3d|wine|prefix|larp|victory|fsr4|win11) "step_$step";;
-    *) echo "usage: setup.sh [sdk|dlls|mesa|vkd3d|wine|prefix|larp|fsr4|win11]..."; exit 1;;
+    sdk|dlls|mesa|vkd3d|wine|proton|prefix|prefix_proton|larp|victory|fsr4|win11) "step_$step";;
+    *) echo "usage: setup.sh [sdk|dlls|mesa|vkd3d|wine|proton|prefix|prefix_proton|larp|fsr4|win11]..."; exit 1;;
   esac
 done

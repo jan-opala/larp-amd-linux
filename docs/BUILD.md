@@ -40,6 +40,30 @@ project also supports a compatible host environment with the tools listed in
 The first run can compile shaders and pipelines for several minutes. Leave it
 running until the game's preparation finishes.
 
+## Launch with Proton CachyOS
+
+`./setup.sh` prepares the repository Wine runtime and Proton CachyOS. Set
+`LARP_USE_PROTON=1` to select the CachyOS runtime and its separate
+`local/prefix-proton` prefix. Both runtimes use the same saves directory
+configured by `LARP_DATA_DIR` in `run.conf` (the example uses `local/data`).
+To switch for one launch:
+
+```sh
+LARP_USE_PROTON=1 ./run.sh play
+```
+
+Or set `LARP_USE_PROTON=1` in `run.conf` to make Proton the default. Set it to
+`0` to explicitly use Wine. When the setting is absent, the pre-existing runtime
+selection behavior is retained. To prepare Proton later without running all
+setup steps, use:
+
+```sh
+./setup.sh proton prefix_proton
+```
+
+The Proton download is selected from CachyOS's latest x86_64 release and
+verified against its published SHA-512 checksum.
+
 ## Incremental work
 
 ```sh

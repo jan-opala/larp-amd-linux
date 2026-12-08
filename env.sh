@@ -1,5 +1,9 @@
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Preserve an explicit environment switch across run.conf, while allowing the
+# config file to choose the default runtime.
+_larp_use_proton_env=${LARP_USE_PROTON+x}:${LARP_USE_PROTON-}
 [ -f "$root/run.conf" ] && source "$root/run.conf"
+if [[ $_larp_use_proton_env == x:* ]]; then LARP_USE_PROTON=${_larp_use_proton_env#x:}; fi
 state=$root/local
 export WINEPREFIX=$state/prefix
 export WINEDEBUG=${WINEDEBUG:--all}
@@ -9,14 +13,19 @@ export VK_DRIVER_FILES=$root/deps/mesa-inst/share/vulkan/icd.d/radeon_icd.x86_64
 export MESA_SHADER_CACHE_DIR=$state/mesa-cache
 export VKD3D_SHADER_CACHE_PATH=$state/vkd3d-cache
 
-# Auto-detect Proton (matches the tested Proton-CachyOS / GE-Proton setup) unless
-# USE_SYSTEM_WINE=1 is set. Users can also set PROTON=/path/to/proton in run.conf.
+# LARP_USE_PROTON=1 selects the repository's CachyOS build; =0 selects Wine.
+# When unset, preserve the pre-switch runtime detection behavior.
 PROTON_DIR=""
-if [ -n "${PROTON:-}" ]; then
+if [ "$LARP_USE_PROTON" = 1 ]; then
+  PROTON=${PROTON:-$root/deps/proton-cachyos}
+  if [ ! -x "$PROTON/files/bin/wine" ]; then echo "Proton CachyOS not installed at $PROTON; run ./setup.sh proton"; exit 1; fi
+  PROTON_DIR="$PROTON"
+  export WINEPREFIX=$state/prefix-proton
+elif [ "${LARP_USE_PROTON+x}" != x ] && [ -n "${PROTON:-}" ]; then
   if [ ! -x "$PROTON/files/bin/wine" ]; then echo "no proton at $PROTON"; exit 1; fi
   PROTON_DIR="$PROTON"
   if [ "${USE_SYSTEM_WINE:-0}" = 1 ]; then export WINEPREFIX=$state/prefix-proton; fi
-elif [ "${USE_SYSTEM_WINE:-0}" != 1 ]; then
+elif [ "${LARP_USE_PROTON+x}" != x ] && [ "${USE_SYSTEM_WINE:-0}" != 1 ]; then
   for cand in \
     /usr/share/steam/compatibilitytools.d/proton-cachyos-slr \
     "$HOME/.local/share/Steam/compatibilitytools.d"/GE-Proton* \
