@@ -16,7 +16,7 @@ export VKD3D_SHADER_CACHE_PATH=$state/vkd3d-cache
 # LARP_USE_PROTON=1 selects the repository's CachyOS build; =0 selects Wine.
 # When unset, preserve the pre-switch runtime detection behavior.
 PROTON_DIR=""
-if [ "$LARP_USE_PROTON" = 1 ]; then
+if [ "${LARP_USE_PROTON:-}" = 1 ]; then
   PROTON=${PROTON:-$root/deps/proton-cachyos}
   if [ ! -x "$PROTON/files/bin/wine" ]; then echo "Proton CachyOS not installed at $PROTON; run ./setup.sh proton"; exit 1; fi
   PROTON_DIR="$PROTON"

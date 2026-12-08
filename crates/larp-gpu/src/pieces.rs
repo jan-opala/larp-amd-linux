@@ -346,6 +346,26 @@ impl State {
         found
     }
 
+    /// Largest overlap with a live system range, if any. The common
+    /// no-overlap path avoids allocating and sorting a temporary address
+    /// vector for every buffer object.
+    fn overlap_bytes(&self, a: usize, b: usize) -> Option<usize> {
+        let mut largest = None;
+        for part in a / REACH..=(b.max(a + 1) - 1) / REACH {
+            let Some(there) = self.by_system.get(&part) else { continue };
+            for address in there {
+                let Some(p) = self.pieces.get(address) else { continue };
+                if p.meets(a, b) {
+                    let bytes = b
+                        .min(p.system + p.used)
+                        .saturating_sub(a.max(p.system));
+                    largest = Some(largest.map_or(bytes, |largest: usize| largest.max(bytes)));
+                }
+            }
+        }
+        largest
+    }
+
     /// What waited for submissions that have now finished is free again.
     fn settle(&mut self) -> Vec<SettledDrop> {
         let finished = crate::host::submissions().1;
@@ -693,21 +713,15 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
             s.release(old);
             add(REMADE, 1);
         }
-        let meeting = s.meeting(system, system + len.max(1));
-        let over = !meeting.is_empty();
+        let overlap_bytes = s.overlap_bytes(system, system + len.max(1));
+        let over = overlap_bytes.is_some();
         if over {
             add(OVER_LIVE, 1);
-            let twice: usize = meeting
-                .iter()
-                .filter_map(|a| s.pieces.get(a))
-                .map(|p| (system + len).min(p.system + p.used).saturating_sub(system.max(p.system)))
-                .max()
-                .unwrap_or(0);
-            add(OVER_BYTES, twice as u64);
+            add(OVER_BYTES, overlap_bytes.unwrap_or_default() as u64);
             #[cfg(feature = "diagnostics")]
-            for old in &meeting {
-                if let Some(p) = s.pieces.get(old) {
-                    made_over(*old, p, s.next_id, object, vtable, system, len, bind);
+            for old in s.meeting(system, system + len.max(1)) {
+                if let Some(p) = s.pieces.get(&old) {
+                    made_over(old, p, s.next_id, object, vtable, system, len, bind);
                 }
             }
         }

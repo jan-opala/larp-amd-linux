@@ -1163,12 +1163,6 @@ impl HostHeap {
         self.keep(index, None);
     }
 
-    /// The title slots that hold buffer views.
-    pub(crate) fn buffer_slots(&self) -> Vec<u32> {
-        let buffers = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
-        buffers.iter().copied().collect()
-    }
-
     /// Up to `most` of the title slots that hold buffer views, from slot
     /// `from` up, in order.
     #[cfg(feature = "diagnostics")]
@@ -1184,10 +1178,14 @@ impl HostHeap {
     }
 
     /// The title slots whose buffer view was written, or went, since the
-    /// last call.
-    pub(crate) fn buffer_changes(&self) -> Vec<u32> {
-        let mut changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::take(&mut *changed).into_iter().collect()
+    /// last call, reusing the caller's slot storage.
+    pub(crate) fn buffer_changes_into(&self, out: &mut Vec<u32>) {
+        out.extend(self.changed.lock().unwrap_or_else(|e| e.into_inner()).drain());
+    }
+
+    /// Adds every title slot that holds a buffer view to reusable storage.
+    pub(crate) fn buffer_slots_into(&self, out: &mut Vec<u32>) {
+        out.extend(self.buffers.lock().unwrap_or_else(|e| e.into_inner()).iter().copied());
     }
 
     /// Whether title slot `index` is among those the next

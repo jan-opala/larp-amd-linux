@@ -80,6 +80,22 @@ starting values, not universal recommendations. LARP settings use `LARP_*`
 variables; the remaining `VICTORY_*` options configure retained xmem hooks and
 the benchmark path.
 
+### Wine and Proton CachyOS
+
+`./setup.sh` prepares both the repository Wine runtime and Proton CachyOS. Both
+use the same saves path from `LARP_DATA_DIR` in `run.conf`; the example uses
+`local/data`. Select a runtime for one launch with:
+
+```sh
+LARP_USE_PROTON=0 ./run.sh play  # Wine
+LARP_USE_PROTON=1 ./run.sh play  # Proton CachyOS
+```
+
+You can set `LARP_USE_PROTON=1` in `run.conf` to make CachyOS Proton the
+default. Set it to `0` to explicitly use Wine. With the variable unset, the
+existing runtime selection behavior is preserved. See [docs/BUILD.md](docs/BUILD.md)
+for setup details.
+
 For example, the xmem benchmark mode remains available:
 
 ```sh
@@ -152,6 +168,14 @@ increase on every system.
 These changes target CPU overhead, allocation pressure, lock contention,
 resource tracking, and GPU submission overhead. Their impact depends on the
 game scene, CPU, GPU, driver, Wine/Proton version, and configuration.
+
+The latest CPU hot-path work also reduces repeated shadow-range lookups,
+sampler-heap resolution, descriptor copying, and submission-planning overhead.
+Build and focused GPU/loader tests passed for these changes. Valid Downtown
+captures stayed near the recent 20.66 FPS five-run mean; the measurements do
+not establish an FPS improvement, and the 30 FPS target remains unmet. The
+individual changes, valid and failed captures, and next profiling targets are
+recorded in [docs/perf-log.md](docs/perf-log.md).
 
 ## Benchmark snapshot
 

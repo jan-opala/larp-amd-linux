@@ -57,6 +57,33 @@ static JOURNAL: RwLock<Journal> = RwLock::new(Journal {
 /// Mirrors `Journal::kept` so the hot refresh path can avoid the journal lock.
 static KEPT: AtomicBool = AtomicBool::new(false);
 
+/// Whether one sorted, coalesced journal range covers `[first, last)`.
+/// The hot refresh path asks this for thousands of copies per submission.
+#[inline]
+fn ahead_covers(ahead: &[(usize, usize)], first: usize, last: usize) -> bool {
+    let at = ahead.partition_point(|&(_, end)| end <= first);
+    ahead.get(at).is_some_and(|&(start, end)| start <= first && last <= end)
+}
+
+/// Sort and coalesce successful kernel askings so refresh lookups can use
+/// `ahead_covers` in logarithmic time. All entries in this journal belong to
+/// the same asking generation, so merging overlapping or adjacent ranges
+/// changes only coverage lookup, not the page write stamps.
+fn normalize_ahead(ahead: &mut Vec<(usize, usize)>) {
+    ahead.sort_unstable();
+    let mut kept = 0;
+    for read in 0..ahead.len() {
+        let (start, end) = ahead[read];
+        if kept > 0 && start <= ahead[kept - 1].1 {
+            ahead[kept - 1].1 = ahead[kept - 1].1.max(end);
+        } else {
+            ahead[kept] = (start, end);
+            kept += 1;
+        }
+    }
+    ahead.truncate(kept);
+}
+
 #[inline]
 fn kept() -> bool {
     KEPT.load(Ordering::Acquire)
@@ -125,6 +152,7 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
         ask_run(j, &pieces[i..k]);
         i = k;
     }
+    normalize_ahead(&mut j.ahead);
     #[cfg(feature = "diagnostics")]
     calls::covering(&j.ahead, ranges);
 }
@@ -167,7 +195,7 @@ pub(crate) fn ask_ahead_done() {
 
 #[cfg(test)]
 mod hot_guard_tests {
-    use super::{hot_until, hot_window};
+    use super::{ahead_covers, hot_until, hot_window, normalize_ahead};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -186,6 +214,20 @@ mod hot_guard_tests {
         let keep = Duration::from_millis(20);
         assert_eq!(hot_until(now - Duration::from_millis(5), now, keep), Some(now + keep));
         assert_eq!(hot_until(now - Duration::from_millis(21), now, keep), None);
+    }
+
+    #[test]
+    fn coalesced_ahead_ranges_match_linear_coverage() {
+        let original = [(20, 30), (5, 8), (1, 5), (25, 40), (50, 60)];
+        let mut ahead = original.to_vec();
+        normalize_ahead(&mut ahead);
+        assert_eq!(ahead, [(1, 8), (20, 40), (50, 60)]);
+        for first in 0..65 {
+            for last in first + 1..=65 {
+                let expected = ahead.iter().any(|&(a, b)| a <= first && last <= b);
+                assert_eq!(ahead_covers(&ahead, first, last), expected, "range {first}..{last}");
+            }
+        }
     }
 }
 
@@ -222,6 +264,7 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     // such range asked again at each of its 70 flushes (one run: 2,300
     // askings a frame with the switch on, as without it). They are asked
     // here, once; what is not write-watched stays with `writes`.
+    let mut additional = Vec::new();
     for &(start, end) in ranges {
         if start >= end {
             continue;
@@ -231,10 +274,12 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
             crate::vmcalls::spared();
             continue;
         }
-        if !j.ahead.iter().any(|&(a, b)| a <= first && last <= b) && ask_kernel(j, first, last) {
-            j.ahead.push((first, last));
+        if !ahead_covers(&j.ahead, first, last) && ask_kernel(j, first, last) {
+            additional.push((first, last));
         }
     }
+    j.ahead.extend(additional);
+    normalize_ahead(&mut j.ahead);
     j.kept = !j.ahead.is_empty();
     KEPT.store(j.kept, Ordering::Release);
     #[cfg(feature = "diagnostics")]
@@ -346,9 +391,7 @@ fn ask_kernel(j: &mut Journal, first: usize, last: usize) -> bool {
 pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)> {
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
     let j = journal_read();
-    j.ahead
-        .iter()
-        .any(|&(a, b)| a <= first && last <= b)
+    ahead_covers(&j.ahead, first, last)
         .then(|| (j.ahead_asked, j.written.range(first..last).map(|(&p, &w)| (p, w)).collect()))
 }
 
@@ -358,28 +401,33 @@ pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)
 /// kernel just reported. `None` if the memory is neither write-watched nor
 /// view memory, which is guarded.
 pub(crate) fn writes(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)> {
+    let mut written = Vec::new();
+    let now = writes_into(start, end, &mut written)?;
+    Some((now, written))
+}
+
+/// Like [`writes`], reusing the caller's page list so hot refreshes do not
+/// allocate a fresh vector for every asking.
+pub(crate) fn writes_into(start: usize, end: usize, written: &mut Vec<(usize, u64)>) -> Option<u64> {
     let _zone = larp_tracy::zone_fine!("write watch: writes in a range");
     use windows_sys::Win32::System::Memory::GetWriteWatch;
     const WRITE_WATCH_FLAG_RESET: u32 = 1;
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
+    written.clear();
     // Ranges already asked for this submission are read-only and common
     // across refresh workers; avoid serializing those lookups.
     {
         let j = journal_read();
-        if j.ahead.iter().any(|&(a, b)| a <= first && last <= b) {
-            return Some((
-                j.ahead_asked,
-                j.written.range(first..last).map(|(&p, &w)| (p, w)).collect(),
-            ));
+        if ahead_covers(&j.ahead, first, last) {
+            written.extend(j.written.range(first..last).map(|(&p, &w)| (p, w)));
+            return Some(j.ahead_asked);
         }
     }
     let mut j = journal_write();
     let j = &mut *j;
-    if j.ahead.iter().any(|&(a, b)| a <= first && last <= b) {
-        return Some((
-            j.ahead_asked,
-            j.written.range(first..last).map(|(&p, &w)| (p, w)).collect(),
-        ));
+    if ahead_covers(&j.ahead, first, last) {
+        written.extend(j.written.range(first..last).map(|(&p, &w)| (p, w)));
+        return Some(j.ahead_asked);
     }
     let mut count = (last - first) * PAGE / KERNEL_PAGE;
     j.found.resize(count.max(j.found.len()), 0);
@@ -434,13 +482,8 @@ pub(crate) fn writes(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>
     for page in pages.collect::<Vec<_>>() {
         j.written.insert(page, now);
     }
-    Some((
-        now,
-        j.written
-            .range(first..last)
-            .map(|(&p, &w)| (p, w))
-            .collect(),
-    ))
+    written.extend(j.written.range(first..last).map(|(&p, &w)| (p, w)));
+    Some(now)
 }
 
 /// Guarded blocks of view memory.

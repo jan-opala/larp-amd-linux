@@ -762,7 +762,9 @@ enum Phase {
     /// downtown: the Blista being made at the corner.
     FlySpawn(Spawning),
     Fly(Flight),
-    /// drive: the Blista being made at the start (at the best available ground height).
+    /// drive: the player held high over the start until the ground loads.
+    DriveGround(Instant),
+    /// drive: the Blista being made at the start (at the ground height given).
     DriveSpawn(Spawning, f32),
     Drive(Drive),
     Stopped,
@@ -926,6 +928,29 @@ impl Driver {
                 flight.step()?;
                 Phase::Fly(flight)
             }
+            Phase::DriveGround(since) => {
+                let (x, y) = bench::DRIVE_WAYPOINTS[0];
+                let v = vector(x, y, HOLD_Z - 200.0);
+                call(REQUEST_COLLISION_AT_COORD, &[v[0], v[1]])?;
+                match ground_z(x, y)? {
+                    Some(z) => {
+                        // The player beside the start, the car on it.
+                        let me = player()?;
+                        teleport(me, x + 3.0, y, z + 1.0)?;
+                        freeze(me, false)?;
+                        let (nx, ny) = bench::DRIVE_WAYPOINTS[1];
+                        let heading = bench::heading((x, y), (nx, ny));
+                        Phase::DriveSpawn(spawn_blista(x, y, z + 0.5, heading)?, z)
+                    }
+                    None if since.elapsed() > GROUND_WAIT => {
+                        return Err(RouteError::Failed(format!(
+                            "the ground at the start did not load in {} s",
+                            GROUND_WAIT.as_secs()
+                        )));
+                    }
+                    None => Phase::DriveGround(since),
+                }
+            }
             Phase::DriveSpawn(mut spawning, ground) => match spawning.poll()? {
                 None => Phase::DriveSpawn(spawning, ground),
                 Some(car) => {
@@ -992,25 +1017,15 @@ impl Driver {
             }
             Route::Drive => {
                 let (x, y) = bench::DRIVE_WAYPOINTS[0];
-                // Ask once for the ground height, but do not stall the route
-                // when this native cannot resolve streamed collision. Route
-                // startup is excluded from the first 30 measured seconds, so
-                // the car has time to settle before the sample begins.
+                // Held over the start while the area streams in (from 800 m
+                // up its collision never loaded); the collision is asked for
+                // each frame until the ground is found.
                 freeze(me, true)?;
                 teleport(me, x, y, HOLD_Z)?;
-                let v = vector(x, y, HOLD_Z - 200.0);
-                call(REQUEST_COLLISION_AT_COORD, &[v[0], v[1]])?;
-                let z = ground_z(x, y)?.unwrap_or_else(|| {
-                    tracing::warn!(
-                        "bench route: drive: ground query unavailable at ({x:.0}, {y:.0}); using z=0"
-                    );
-                    0.0
-                });
-                teleport(me, x + 3.0, y, z + 1.0)?;
-                freeze(me, false)?;
-                let (nx, ny) = bench::DRIVE_WAYPOINTS[1];
-                let heading = bench::heading((x, y), (nx, ny));
-                Phase::DriveSpawn(spawn_blista(x, y, z + 0.5, heading)?, z)
+                tracing::info!(
+                    "bench route: drive: waiting for the ground at ({x:.0}, {y:.0}) to load"
+                );
+                Phase::DriveGround(Instant::now())
             }
         })
     }
