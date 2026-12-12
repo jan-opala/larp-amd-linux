@@ -684,6 +684,8 @@ fn tag_stub(s: &Subrender) -> Vec<u8> {
 /// `LARP_SUBRENDER_WORKERS` asks for, else `most`.
 fn asked(most: usize) -> Option<usize> {
     let Ok(text) = std::env::var("LARP_SUBRENDER_WORKERS") else {
+        // Default: six recording threads, leaving cores for the render, main and relay threads.
+        let most = most.min(6);
         return (most > BUILT).then_some(most);
     };
     match text.trim().parse::<usize>() {
