@@ -110,8 +110,6 @@ const LOST_FRAMES: i64 = 90;
 /// How high the player is held over a route's start while its ground streams
 /// in.
 const HOLD_Z: f32 = 300.0;
-/// The time constant of the flight's ground-follow smoothing, in seconds.
-const GROUND_SMOOTH: f32 = 0.33;
 /// From the player's first appearance to the route's start.
 const SETTLE: Duration = Duration::from_secs(15);
 /// The drive: a waypoint is reached within this many metres; a leg not
@@ -122,6 +120,13 @@ const REACHED_M: f32 = 40.0;
 const LEG_LIMIT: Duration = Duration::from_secs(600);
 /// The longest the drive's start waits for the ground to stream in.
 const GROUND_WAIT: Duration = Duration::from_secs(60);
+/// How long the downtown flyby holds the player at its corner for the area
+/// to stream in. The flight starts at the reference height and needs no
+/// ground to start (the ground query never answers from some script threads);
+/// it follows the ground once the query answers.
+/// The time constant of the flight's ground-follow smoothing, in seconds.
+const GROUND_SMOOTH: f32 = 0.33;
+const FLY_GROUND_WAIT: Duration = Duration::from_secs(5);
 
 /// Whether a drive leg has run past its limit without reaching its goal.
 fn leg_stalled(taken: Duration, dist: f32) -> bool {
@@ -762,7 +767,9 @@ enum Phase {
     /// downtown: the Blista being made at the corner.
     FlySpawn(Spawning),
     Fly(Flight),
-    /// drive: the Blista being made at the start (at the best available ground height).
+    /// drive: the player held high over the start until the ground loads.
+    DriveGround(Instant),
+    /// drive: the Blista being made at the start (at the ground height given).
     DriveSpawn(Spawning, f32),
     Drive(Drive),
     Stopped,
@@ -776,6 +783,11 @@ struct Flight {
     /// The smoothed ground height (none until first found).
     ground: Option<f32>,
     laps: u32,
+    /// Frames the ground query answered, and frames in all.
+    ground_hits: u32,
+    frames: u32,
+    /// The flight time of the next progress line, in seconds.
+    next_report: f32,
 }
 
 struct Drive {
@@ -890,24 +902,18 @@ impl Driver {
             Phase::Settle(_) => Phase::Setup,
             Phase::Setup => self.setup()?,
             Phase::FlyGround(since) => {
+                // The flyby starts at the reference height and needs no ground
+                // to start: the corner's collision is only asked for while the
+                // player is held, to give the area a moment to stream in.
                 let (x, y) = bench::DOWNTOWN_CORNER;
                 let v = vector(x, y, HOLD_Z - 200.0);
                 call(REQUEST_COLLISION_AT_COORD, &[v[0], v[1]])?;
-                match ground_z(x, y)? {
-                    Some(z) => {
-                        // The player beside the corner, the car on it.
-                        let me = player()?;
-                        teleport(me, x + 3.0, y, z + 1.0)?;
-                        freeze(me, false)?;
-                        Phase::FlySpawn(spawn_blista(x, y, z + 0.5, 0.0)?)
-                    }
-                    None if since.elapsed() > GROUND_WAIT => {
-                        return Err(RouteError::Failed(format!(
-                            "the ground at the corner did not load in {} s",
-                            GROUND_WAIT.as_secs()
-                        )));
-                    }
-                    None => Phase::FlyGround(since),
+                if since.elapsed() > FLY_GROUND_WAIT {
+                    let me = player()?;
+                    freeze(me, false)?;
+                    Phase::FlySpawn(spawn_blista(x, y, bench::downtown_height(None), 0.0)?)
+                } else {
+                    Phase::FlyGround(since)
                 }
             }
             Phase::FlySpawn(mut spawning) => {
@@ -925,6 +931,29 @@ impl Driver {
             Phase::Fly(mut flight) => {
                 flight.step()?;
                 Phase::Fly(flight)
+            }
+            Phase::DriveGround(since) => {
+                let (x, y) = bench::DRIVE_WAYPOINTS[0];
+                let v = vector(x, y, HOLD_Z - 200.0);
+                call(REQUEST_COLLISION_AT_COORD, &[v[0], v[1]])?;
+                match ground_z(x, y)? {
+                    Some(z) => {
+                        // The player beside the start, the car on it.
+                        let me = player()?;
+                        teleport(me, x + 3.0, y, z + 1.0)?;
+                        freeze(me, false)?;
+                        let (nx, ny) = bench::DRIVE_WAYPOINTS[1];
+                        let heading = bench::heading((x, y), (nx, ny));
+                        Phase::DriveSpawn(spawn_blista(x, y, z + 0.5, heading)?, z)
+                    }
+                    None if since.elapsed() > GROUND_WAIT => {
+                        return Err(RouteError::Failed(format!(
+                            "the ground at the start did not load in {} s",
+                            GROUND_WAIT.as_secs()
+                        )));
+                    }
+                    None => Phase::DriveGround(since),
+                }
             }
             Phase::DriveSpawn(mut spawning, ground) => match spawning.poll()? {
                 None => Phase::DriveSpawn(spawning, ground),
@@ -986,31 +1015,21 @@ impl Driver {
                 freeze(me, true)?;
                 teleport(me, x, y, HOLD_Z)?;
                 tracing::info!(
-                    "bench route: downtown: waiting for the ground at ({x:.0}, {y:.0}) to load"
+                    "bench route: downtown: holding at ({x:.0}, {y:.0}) for the area to load"
                 );
                 Phase::FlyGround(Instant::now())
             }
             Route::Drive => {
                 let (x, y) = bench::DRIVE_WAYPOINTS[0];
-                // Ask once for the ground height, but do not stall the route
-                // when this native cannot resolve streamed collision. Route
-                // startup is excluded from the first 30 measured seconds, so
-                // the car has time to settle before the sample begins.
+                // Held over the start while the area streams in (from 800 m
+                // up its collision never loaded); the collision is asked for
+                // each frame until the ground is found.
                 freeze(me, true)?;
                 teleport(me, x, y, HOLD_Z)?;
-                let v = vector(x, y, HOLD_Z - 200.0);
-                call(REQUEST_COLLISION_AT_COORD, &[v[0], v[1]])?;
-                let z = ground_z(x, y)?.unwrap_or_else(|| {
-                    tracing::warn!(
-                        "bench route: drive: ground query unavailable at ({x:.0}, {y:.0}); using z=0"
-                    );
-                    0.0
-                });
-                teleport(me, x + 3.0, y, z + 1.0)?;
-                freeze(me, false)?;
-                let (nx, ny) = bench::DRIVE_WAYPOINTS[1];
-                let heading = bench::heading((x, y), (nx, ny));
-                Phase::DriveSpawn(spawn_blista(x, y, z + 0.5, heading)?, z)
+                tracing::info!(
+                    "bench route: drive: waiting for the ground at ({x:.0}, {y:.0}) to load"
+                );
+                Phase::DriveGround(Instant::now())
             }
         })
     }
@@ -1050,6 +1069,9 @@ fn start_flight(mover: Entity) -> Step<Flight> {
         last: now,
         ground: None,
         laps: 0,
+        ground_hits: 0,
+        frames: 0,
+        next_report: 30.0,
     })
 }
 
@@ -1061,9 +1083,12 @@ impl Flight {
         let dt = now.duration_since(self.last).as_secs_f32();
         self.last = now;
         let ((x, y), heading, laps) = bench::downtown_at(t);
-        // Follow the ground, smoothed over time; the last height where it
-        // has not streamed in yet.
+        // Follow the ground, smoothed over time; the start height (the
+        // reference one) until the ground has streamed in, or when it
+        // never answers.
+        self.frames += 1;
         if let Some(g) = ground_z(x, y)? {
+            self.ground_hits += 1;
             let alpha = 1.0 - (-dt / GROUND_SMOOTH).exp();
             self.ground = Some(self.ground.map_or(g, |h| h + (g - h) * alpha));
         }
@@ -1076,6 +1101,14 @@ impl Flight {
         )?;
         call(SET_ENTITY_HEADING, &[e.0[0], e.0[1], f(heading)])?;
         call(SET_CAM_RELATIVE, &[f(bench::downtown_sweep(t)), f(-0.15)])?;
+        if t >= self.next_report {
+            self.next_report = t + 30.0;
+            tracing::info!(
+                "bench route: downtown: {t:.0} s; ground followed on {} of {} frames",
+                self.ground_hits,
+                self.frames
+            );
+        }
         if laps != self.laps {
             self.laps = laps;
             tracing::info!("bench route: downtown: lap {laps} at {t:.0} s");

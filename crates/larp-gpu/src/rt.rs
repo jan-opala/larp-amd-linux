@@ -2129,17 +2129,22 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
     let _ = cpu;
     let mut jobs = Vec::new();
     // (the description's index, its address, its destination)
-    let dests: Vec<(u64, u64, u64)> = (0..u64::from(count.min(4096)))
-        .filter_map(|i| {
-            let d = descs as u64 + i * 48;
-            read::<u64>(d).filter(|&a| a != 0).map(|dest| (i, d, dest))
-        })
-        .collect();
+    thread_local! {
+        static DESTS: std::cell::RefCell<Vec<(u64, u64, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let mut dests = DESTS.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    dests.clear();
+    for i in 0..u64::from(count.min(4096)) {
+        let d = descs as u64 + i * 48;
+        if let Some(dest) = read::<u64>(d).filter(|&a| a != 0) {
+            dests.push((i, d, dest));
+        }
+    }
     // A rehydrate where a structure stands: the title rehydrates a blob again while its
     // resource is loaded (or names one where its memory was not seen taken back).
     let over = map().as_ref().map_or(0, |m| dests.iter().filter(|e| m.contains_key(&e.2)).count());
     C[C_REHYDRATE_OVER].fetch_add(over as u64, Ordering::Relaxed);
-    for (i, d, dest) in dests {
+    for &(i, d, dest) in &dests {
         #[cfg(not(feature = "diagnostics"))]
         let _ = i;
         if let Some(mut job) = job(dest, d + 8) {
@@ -2150,6 +2155,8 @@ pub(crate) fn rehydrated(list: usize, count: u32, descs: *const u8, cpu: *const 
             jobs.push(job);
         }
     }
+    // Keep the large-call capacity for the next rehydrate on this thread.
+    DESTS.with(|pool| *pool.borrow_mut() = dests);
     record(list, jobs, true);
 }
 
@@ -2376,31 +2383,40 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
         COPIES.with(|c| c.borrow_mut().push((copy, at, len)));
         return Some(job);
     }
-    let mut copies = Vec::new();
-    for i in 0..u64::from(count.min(MOST_GEOMETRIES)) {
-        match geometry(at + i * 56, &mut copies) {
-            Ok((g, decode, positions, transform, seen)) => {
-                if let Some((source, triangles, swap)) = decode {
-                    job.decodes.push((job.geometries.len(), source, triangles, swap));
+    let copied = COPIES.with(|cell| {
+        let mut copies = cell.borrow_mut();
+        let before = copies.len();
+        for i in 0..u64::from(count.min(MOST_GEOMETRIES)) {
+            match geometry(at + i * 56, &mut copies) {
+                Ok((g, decode, positions, transform, seen)) => {
+                    if let Some((source, triangles, swap)) = decode {
+                        job.decodes.push((job.geometries.len(), source, triangles, swap));
+                    }
+                    if let Some((source, stride)) = positions {
+                        // SAFETY: triangle descriptions (`geometry` makes only those).
+                        let vertices = unsafe { g.Anonymous.Triangles.VertexCount };
+                        job.positions.push((job.geometries.len(), source, vertices, stride));
+                    }
+                    if let Some((at, bytes)) = transform {
+                        job.transforms.push((job.geometries.len(), at, bytes));
+                    }
+                    job.geometries.push(g);
+                    #[cfg(feature = "diagnostics")]
+                    job.sources.push(seen);
+                    #[cfg(not(feature = "diagnostics"))]
+                    let () = seen;
                 }
-                if let Some((source, stride)) = positions {
-                    // SAFETY: triangle descriptions (`geometry` makes only those).
-                    let vertices = unsafe { g.Anonymous.Triangles.VertexCount };
-                    job.positions.push((job.geometries.len(), source, vertices, stride));
+                Err(r) => {
+                    copies.truncate(before);
+                    return Err(r);
                 }
-                if let Some((at, bytes)) = transform {
-                    job.transforms.push((job.geometries.len(), at, bytes));
-                }
-                job.geometries.push(g);
-                #[cfg(feature = "diagnostics")]
-                job.sources.push(seen);
-                #[cfg(not(feature = "diagnostics"))]
-                let () = seen;
             }
-            Err(r) => return refuse(r),
         }
+        Ok(())
+    });
+    if let Err(r) = copied {
+        return refuse(r);
     }
-    COPIES.with(|c| c.borrow_mut().extend(copies));
     Some(job)
 }
 
@@ -2410,20 +2426,30 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
 fn size_job(ready: &Ready, job: &mut Job) {
     // SAFETY: a live buffer of ours; its address is only compared with null by the prebuild.
     let stand_in = unsafe { ready.empty.GetGPUVirtualAddress() };
-    let mut geometries = job.geometries.clone();
     for g in job.transforms.iter().map(|t| t.0) {
-        geometries[g].Anonymous.Triangles.Transform3x4 = stand_in;
+        job.geometries[g].Anonymous.Triangles.Transform3x4 = stand_in;
     }
     for g in job.decodes.iter().map(|d| d.0) {
-        geometries[g].Anonymous.Triangles.IndexBuffer = stand_in;
+        job.geometries[g].Anonymous.Triangles.IndexBuffer = stand_in;
     }
     for g in job.positions.iter().map(|p| p.0) {
-        geometries[g].Anonymous.Triangles.VertexBuffer.StartAddress = stand_in;
+        job.geometries[g].Anonymous.Triangles.VertexBuffer.StartAddress = stand_in;
     }
     let instances = if job.top && job.count > 0 { stand_in } else { 0 };
-    let inputs = host_inputs(job.top, job.flags & !0x20, job.count, &geometries, instances);
+    let inputs = host_inputs(job.top, job.flags & !0x20, job.count, &job.geometries, instances);
     // SAFETY: inputs whose descriptions live through the call; D3D12 reads no address.
     unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut job.info) };
+    // `geometry` leaves these addresses null; prebuild only needs them non-null to size the
+    // decoded inputs, and the build later fills their actual GPU addresses.
+    for g in job.transforms.iter().map(|t| t.0) {
+        job.geometries[g].Anonymous.Triangles.Transform3x4 = 0;
+    }
+    for g in job.decodes.iter().map(|d| d.0) {
+        job.geometries[g].Anonymous.Triangles.IndexBuffer = 0;
+    }
+    for g in job.positions.iter().map(|p| p.0) {
+        job.geometries[g].Anonymous.Triangles.VertexBuffer.StartAddress = 0;
+    }
 }
 
 thread_local! {
@@ -2856,15 +2882,20 @@ const T_UNREADABLE: usize = 2;
 /// Records `jobs` on the host list of the title's list `list`: the decodes and instance
 /// passes, then the builds and the compacted sizes.
 fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
-    let copies = COPIES.with(|c| std::mem::take(&mut *c.borrow_mut()));
     if jobs.is_empty() {
+        COPIES.with_borrow_mut(Vec::clear);
         return;
     }
-    let Some(ready) = made() else { return };
+    let Some(ready) = made() else {
+        COPIES.with_borrow_mut(Vec::clear);
+        return;
+    };
     let done = crate::list::with_recording(list as crate::object::This, |l, state| {
-        for (copy, at, len) in &copies {
-            copy.refresh(l, *at, *len, Ask::sized(Who::RtRange, *len));
-        }
+        COPIES.with_borrow(|copies| {
+            for (copy, at, len) in copies {
+                copy.refresh(l, *at, *len, Ask::sized(Who::RtRange, *len));
+            }
+        });
         let passes = record_jobs(ready, l, jobs, rehydrate);
         if passes {
             // Our passes set the compute root signature and pipeline.
@@ -2874,6 +2905,7 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
     if done.is_none() {
         C[C_NO_LIST].fetch_add(1, Ordering::Relaxed);
     }
+    COPIES.with_borrow_mut(Vec::clear);
 }
 
 /// [`record`] on the host list `l`; whether a pass of ours ran.
