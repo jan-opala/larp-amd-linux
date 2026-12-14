@@ -117,6 +117,11 @@ if [ "${VERBOSE:-0}" != 1 ]; then
 fi
 unset MLFG_UPGRADE FSR_FG_WATERMARK || true
 export RADV_PERFTEST="${RADV_PERFTEST:+$RADV_PERFTEST,}nosam"
+# Input lag: vkd3d-proton lets up to 3 frames queue ahead of the screen by
+# default, which at 20-30 fps is 100-150 ms between input and picture. Keep 2
+# (with frame generation that is 2 presents, about one real frame). run.conf or
+# VAR=value can set 1 (lowest lag, may let the GPU idle and drop clocks) or 3.
+export VKD3D_SWAPCHAIN_LATENCY_FRAMES=${VKD3D_SWAPCHAIN_LATENCY_FRAMES:-2}
 # Re-apply user overrides from run.conf (so VICTORY_* settings in run.conf stick),
 # then apply explicit CLI VAR=value arguments on top.
 if [ -f "$root/run.conf" ]; then

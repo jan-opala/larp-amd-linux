@@ -14,6 +14,10 @@ LARP_FRAME_GENERATION=2x
 LARP_FG_HUDLESS=1
 LARP_FG_PACE_MADE=1
 
+# Frames vkd3d-proton may queue ahead of the screen (run.sh default 2;
+# vkd3d-proton's own is 3). Lower means less input lag; 1 is the least.
+# VKD3D_SWAPCHAIN_LATENCY_FRAMES=2
+
 # Enable LARP's ray-tracing hooks. Set to 0 to run without ray tracing.
 VICTORY_BVH_BUILDER=1
 
